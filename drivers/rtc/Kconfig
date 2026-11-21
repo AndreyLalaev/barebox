@@ -73,4 +73,10 @@ config RTC_DRV_JZ4740
 	  If you say yes here you get support for the Ingenic JZ4740 SoC RTC
 	  controller.
 
+config RTC_DRV_VIRTIO
+	tristate "VirtIO Real Time Clock"
+	depends on VIRTIO
+	help
+	  This driver provides guest-side support for the virtual RTC.
+
 endif # RTC_CLASS
