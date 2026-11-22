@@ -17,35 +17,85 @@ struct virtio_rtc {
 	struct virtqueue *alarmq;
 };
 
-static int virtio_rtc_read_time(struct rtc_device *rtc_dev, struct rtc_time *tm)
+static int virtio_rtc_xfer(struct virtio_rtc *vrtc,
+			   void *req,
+			   size_t req_size,
+			   void *resp,
+			   size_t resp_size)
+{
+	struct scatterlist req_sg, resp_sg;
+	struct scatterlist *sgs[2] = {};
+	unsigned int rsize = 0;
+	int err = 0;
+
+	sg_init_one(&req_sg, req, req_size);
+	sg_init_one(&resp_sg, resp, resp_size);
+	sgs[0] = &req_sg;
+	sgs[1] = &resp_sg;
+
+	err = virtqueue_add_sgs(vrtc->requestq, sgs, 1, 1, &resp);
+	if (err) {
+		dev_err(vrtc->rtc.dev, "failed to add sgs\n");
+		return err;
+	}
+
+	virtqueue_kick(vrtc->requestq);
+	virtqueue_get_buf_timeout(vrtc->requestq, &rsize, NSEC_PER_SEC);
+
+	return 0;
+}
+
+static void virtio_rtc_read_cfg(struct rtc_device *rtc_dev)
 {
 	struct virtio_rtc *vrtc = container_of(rtc_dev, struct virtio_rtc, rtc);
 	struct virtio_rtc_req_cfg req_cfg = {
 		.head.msg_type = VIRTIO_RTC_REQ_CFG,
 	};
 	struct virtio_rtc_resp_cfg resp_cfg = {};
-	struct scatterlist req_sg, resp_sg;
-	struct scatterlist *sgs[2] = {};
 	unsigned int rsize = 0;
 	int err = 0;
 
-	sg_init_one(&req_sg, &req_cfg, sizeof(req_cfg));
-	sg_init_one(&resp_sg, &resp_cfg, sizeof(resp_cfg));
-	sgs[0] = &req_sg;
-	sgs[1] = &resp_sg;
-
-	err = virtqueue_add_sgs(vrtc->requestq, sgs, 1, 1, &resp_cfg);
+	err = virtio_rtc_xfer(vrtc, &req_cfg, sizeof(req_cfg), &resp_cfg, sizeof(resp_cfg));
 	if (err) {
-		dev_err(rtc_dev->dev, "failed to add sgs\n");
+		dev_err(rtc_dev->dev, "%s:%d: err = %d\n", __func__, __LINE__, err);
+		return;
+	}
+
+	dev_dbg(rtc_dev->dev, "rsize = %u; resp size = %lu\n", rsize,
+		sizeof(struct virtio_rtc_resp_cfg));
+
+	dev_dbg(rtc_dev->dev, "num_clocks = %d; status = %u\n",
+		resp_cfg.num_clocks, resp_cfg.head.status);
+}
+
+static int virtio_rtc_read_time(struct rtc_device *rtc_dev, struct rtc_time *tm)
+{
+	struct virtio_rtc *vrtc = container_of(rtc_dev, struct virtio_rtc, rtc);
+	struct virtio_rtc_req_read req_read = {
+		.head.msg_type = VIRTIO_RTC_REQ_READ,
+		// TODO: find it out dynamically
+		.clock_id = 0,
+	};
+	struct virtio_rtc_resp_read resp_read = {};
+	unsigned int rsize = 0;
+	int err = 0;
+
+	err = virtio_rtc_xfer(vrtc, &req_read, sizeof(req_read), &resp_read, sizeof(resp_read));
+	if (err) {
+		dev_err(vrtc->rtc.dev, "Failed to read RTC time\n");
 		return err;
 	}
 
-	virtqueue_kick(vrtc->requestq);
-	virtqueue_get_buf_timeout(vrtc->requestq, &rsize, NSEC_PER_SEC);
-	dev_dbg(rtc_dev->dev, "rsize = %u; resp size = %lu\n", rsize, sizeof(struct virtio_rtc_resp_cfg));
+	dev_dbg(rtc_dev->dev, "rsize = %u; resp size = %lu\n", rsize,
+		sizeof(struct virtio_rtc_resp_read));
 
-	dev_dbg(rtc_dev->dev, "num_clocks = %d; status = %u\n", resp_cfg.num_clocks, resp_cfg.head.status);
-	
+	dev_dbg(rtc_dev->dev, "clock_reading = %llu; status = %u\n",
+		resp_read.clock_reading, resp_read.head.status);
+
+	u64 now = le64_to_cpu(resp_read.clock_reading);
+	do_div(now, 1000000000U);
+	rtc_time_to_tm(now, tm);
+
 	return 0;
 }
 
@@ -81,6 +131,8 @@ static int virtio_rtc_probe(struct virtio_device *vdev)
 	} else {
 		dev_info(&vdev->dev, "Alarm is not supported\n");
 	}
+
+	virtio_rtc_read_cfg(&vrtc->rtc);
 
 	return rtc_register(&vrtc->rtc);
 }
