@@ -60,6 +60,15 @@ config SOC_SIFIVE
 	help
 	  This enables support for SiFive SoC platform hardware.
 
+config SOC_MICROCHIP_POLARFIRE
+	bool "Microchip Polarfire SoCs"
+	select CPU_SIFIVE
+	select RISCV_S_MODE
+	select RISCV_TIMER
+	select HAS_DEBUG_LL
+	help
+	  This enables support for Polarfire SoC platform hardware.
+
 if SOC_SIFIVE
 
 config BOARD_HIFIVE
@@ -124,6 +133,16 @@ config BOARD_ALLWINNER_D1
 	bool "Allwinner D1 Nezha"
 	select RISCV_S_MODE
 	def_bool y
+
+endif
+
+if SOC_MICROCHIP_POLARFIRE
+
+config BOARD_BEAGLEV_FIRE
+	bool "Beagle-V Fire"
+	depends on ARCH_RV64I
+	select HAS_DEBUG_LL
+	select USE_COMPRESSED_DTB
 
 endif
 
